@@ -311,3 +311,6 @@ Reservas cuja data já passou saem das listas "Pendentes" e "Confirmadas" (e da 
 
 ## Agenda mensal da sala (Colônia Z-13)
 Tela pública e aba de gestão mostram um calendário do mês (Dom–Sáb) com dias livres (verde), ocupados (vermelho), pendentes (laranja, só na gestão) e passados (cinza). Setas mudam o mês e, ao tocar num dia, aparecem as reservas dele com horários ou "Dia livre". Mudança só no front-end (index.html, app.js, style.css, sw.js).
+
+## Levantamento de uniforme, tênis e mochila
+Responsáveis veem uma tela cheia por criança (depois de recados/enquetes): tamanho do uniforme → confirmação de registro → interesse em tênis (com número, aviso de assinar na secretaria) → interesse em mochila (aviso de assinar o termo). Infantil 5A/5B ficam de fora (pelo nome da turma). Aba "Uniformes" (direção/gestor): totais, lista por turma, planilha CSV e botão encerrar/reabrir. Novas tabelas: `uniforme_respostas`, `uniforme_config`.

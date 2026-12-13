@@ -359,6 +359,22 @@ CREATE TABLE IF NOT EXISTS sala_reservas (
   decided_at TEXT,
   created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
+
+-- Levantamento de uniforme / tenis / mochila (uma resposta por crianca = linha de turma_members)
+CREATE TABLE IF NOT EXISTS uniforme_respostas (
+  member_id INTEGER PRIMARY KEY REFERENCES turma_members(id),
+  tamanho TEXT,
+  tenis_quer INTEGER,
+  tenis_numero TEXT,
+  mochila_quer INTEGER,
+  updated_by INTEGER REFERENCES users(id),
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS uniforme_config (
+  id INTEGER PRIMARY KEY CHECK(id = 1),
+  ativo INTEGER NOT NULL DEFAULT 1
+);
+INSERT OR IGNORE INTO uniforme_config (id, ativo) VALUES (1, 1);
 `);
 
 // Migracao segura para bancos que ja existiam antes da coluna "active" existir:
@@ -2610,7 +2626,7 @@ function salaReservaPayload(r) {
 app.get('/api/sala-reservas/public', (req, res) => {
   const rows = db.prepare(`
     SELECT * FROM sala_reservas
-    WHERE status = 'confirmado' AND end_date >= date('now', '-7 days')
+    WHERE status = 'confirmado' AND end_date >= date('now', '-3 hours')
     ORDER BY start_date ASC, start_time ASC
   `).all();
   res.json({ reservas: rows.map(salaReservaPayload) });
@@ -2906,6 +2922,115 @@ app.put('/api/calendario/:id', requireAuth, requireRole(...CALENDARIO_EDIT_ROLES
   res.json({ ok: true });
 });
 
+
+// ---------------------------------------------------------------------------
+// Levantamento de uniforme, tenis e mochila
+// ---------------------------------------------------------------------------
+// Todas as turmas participam, MENOS Infantil 5A e 5B (pelo nome da turma).
+function turmaFazUniforme(nome) {
+  const n = String(nome || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  return !/infantil\s*(5|v)\s*-?\s*[ab]\b/.test(n) && !/\b5\s*[ab]\b/.test(n);
+}
+function uniformeAtivo() {
+  const c = db.prepare('SELECT ativo FROM uniforme_config WHERE id = 1').get();
+  return !c || c.ativo === 1;
+}
+function uniformeLinha(r) {
+  const completo = r.tamanho != null && r.tenis_quer != null && (r.tenis_quer === 0 || !!r.tenis_numero) && r.mochila_quer != null;
+  return {
+    memberId: r.member_id, childName: r.child_name, turmaName: r.turma_name,
+    tamanho: r.tamanho || null,
+    tenisQuer: r.tenis_quer == null ? null : r.tenis_quer === 1,
+    tenisNumero: r.tenis_numero || null,
+    mochilaQuer: r.mochila_quer == null ? null : r.mochila_quer === 1,
+    completo
+  };
+}
+const UNIFORME_SELECT = `
+  SELECT m.id as member_id, m.child_name, t.name as turma_name, m.user_id, u.name as parent_name,
+         r.tamanho, r.tenis_quer, r.tenis_numero, r.mochila_quer, r.updated_at
+  FROM turma_members m
+  JOIN turmas t ON t.id = m.turma_id
+  JOIN users u ON u.id = m.user_id
+  LEFT JOIN uniforme_respostas r ON r.member_id = m.id
+  WHERE u.role = 'pai' AND m.child_name IS NOT NULL`;
+
+app.get('/api/uniforme/pending', requireAuth, (req, res) => {
+  if (req.user.role !== 'pai' || !uniformeAtivo()) return res.json({ pending: [] });
+  const rows = db.prepare(UNIFORME_SELECT + ' AND m.user_id = ? ORDER BY m.id').all(req.user.id)
+    .filter(r => turmaFazUniforme(r.turma_name)).map(uniformeLinha).filter(x => !x.completo);
+  res.json({ pending: rows });
+});
+
+function uniformeMembroDoPai(req, res) {
+  const m = db.prepare('SELECT m.*, t.name as turma_name FROM turma_members m JOIN turmas t ON t.id = m.turma_id WHERE m.id = ?').get(req.params.memberId);
+  if (!m || m.user_id !== req.user.id || req.user.role !== 'pai' || !turmaFazUniforme(m.turma_name)) {
+    res.status(403).json({ error: 'Nao permitido' }); return null;
+  }
+  db.prepare('INSERT OR IGNORE INTO uniforme_respostas (member_id) VALUES (?)').run(m.id);
+  return m;
+}
+
+app.post('/api/uniforme/:memberId/tamanho', requireAuth, (req, res) => {
+  const m = uniformeMembroDoPai(req, res); if (!m) return;
+  const t = String(req.body.tamanho || '').trim();
+  if (!/^\d{1,2}$/.test(t) || Number(t) < 1) return res.status(400).json({ error: 'Informe o numero do tamanho (somente numero)' });
+  db.prepare("UPDATE uniforme_respostas SET tamanho = ?, updated_by = ?, updated_at = CURRENT_TIMESTAMP WHERE member_id = ?").run(t, req.user.id, m.id);
+  res.json({ ok: true });
+});
+
+app.post('/api/uniforme/:memberId/tenis', requireAuth, (req, res) => {
+  const m = uniformeMembroDoPai(req, res); if (!m) return;
+  const quer = req.body.quer === true || req.body.quer === 'true';
+  const num = String(req.body.numero || '').trim();
+  if (quer && !/^\d{2}$/.test(num)) return res.status(400).json({ error: 'Informe o numero do tenis' });
+  db.prepare("UPDATE uniforme_respostas SET tenis_quer = ?, tenis_numero = ?, updated_by = ?, updated_at = CURRENT_TIMESTAMP WHERE member_id = ?")
+    .run(quer ? 1 : 0, quer ? num : null, req.user.id, m.id);
+  res.json({ ok: true });
+});
+
+app.post('/api/uniforme/:memberId/mochila', requireAuth, (req, res) => {
+  const m = uniformeMembroDoPai(req, res); if (!m) return;
+  const quer = req.body.quer === true || req.body.quer === 'true';
+  db.prepare("UPDATE uniforme_respostas SET mochila_quer = ?, updated_by = ?, updated_at = CURRENT_TIMESTAMP WHERE member_id = ?").run(quer ? 1 : 0, req.user.id, m.id);
+  res.json({ ok: true });
+});
+
+function uniformeResumo() {
+  const rows = db.prepare(UNIFORME_SELECT + ' ORDER BY t.name COLLATE NOCASE, m.child_name COLLATE NOCASE').all()
+    .filter(r => turmaFazUniforme(r.turma_name));
+  const criancas = rows.map(r => ({ ...uniformeLinha(r), parentName: r.parent_name, updatedAt: r.updated_at }));
+  const total = criancas.length;
+  return {
+    ativo: uniformeAtivo(), criancas,
+    totais: {
+      criancas: total,
+      responderamTamanho: criancas.filter(c => c.tamanho).length,
+      tenisSim: criancas.filter(c => c.tenisQuer === true).length,
+      tenisNao: criancas.filter(c => c.tenisQuer === false).length,
+      mochilaSim: criancas.filter(c => c.mochilaQuer === true).length,
+      mochilaNao: criancas.filter(c => c.mochilaQuer === false).length
+    }
+  };
+}
+
+app.get('/api/uniforme/resumo', requireAuth, requireRole(...DIRECAO_ROLES), (req, res) => res.json(uniformeResumo()));
+
+app.post('/api/uniforme/config', requireAuth, requireRole(...DIRECAO_ROLES), (req, res) => {
+  db.prepare('UPDATE uniforme_config SET ativo = ? WHERE id = 1').run(req.body.ativo ? 1 : 0);
+  res.json({ ok: true, ativo: uniformeAtivo() });
+});
+
+app.get('/api/uniforme/export.csv', requireAuth, requireRole(...DIRECAO_ROLES), (req, res) => {
+  const q = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const sn = (v) => v === true ? 'Sim' : v === false ? 'Nao' : '';
+  const linhas = [['Turma', 'Crianca', 'Responsavel', 'Tamanho uniforme', 'Quer tenis', 'Numero tenis', 'Quer mochila'].map(q).join(';')];
+  uniformeResumo().criancas.forEach(c => linhas.push([c.turmaName, c.childName, c.parentName, c.tamanho, sn(c.tenisQuer), c.tenisNumero, sn(c.mochilaQuer)].map(q).join(';')));
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="levantamento_uniforme.csv"');
+  res.send('﻿' + linhas.join('\r\n'));
+});
+
 // Numerinhos nas abas do topo (Cardapio, Calendario, Sala Colonia). Turmas e
 // Mensagens usam a contagem de nao lidas que ja existia. "calSince"/"cardSince"
 // sao o momento em que a pessoa abriu cada aba pela ultima vez (guardado no
@@ -2927,7 +3052,7 @@ app.get('/api/nav-badges', requireAuth, (req, res) => {
     out.cardapio = db.prepare('SELECT COUNT(*) as n FROM cardapio WHERE created_at > ? AND created_by != ?').get(cardSince, req.user.id).n;
   }
   if (req.user.role === 'gestor' || SALA_RESERVA_ROLES.includes(req.user.role)) {
-    out.sala = db.prepare(`SELECT COUNT(*) as n FROM sala_reservas WHERE status = 'pendente'`).get().n;
+    out.sala = db.prepare(`SELECT COUNT(*) as n FROM sala_reservas WHERE status = 'pendente' AND end_date >= date('now', '-3 hours')`).get().n;
   }
   res.json(out);
 });

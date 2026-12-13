@@ -186,6 +186,7 @@
     <button data-view="recados" id="nav-recados" class="hidden">Recados</button>
     <button data-view="auditoria" id="nav-auditoria" class="hidden">Auditoria</button>
     <button data-view="sala-reservas" id="nav-sala-reservas" class="hidden">Sala Colônia Z-13</button>
+    <button data-view="uniformes" id="nav-uniformes" class="hidden">Uniformes</button>
   </div>
 
   <!-- ---------- TURMAS ---------- -->
@@ -319,6 +320,19 @@
   </div>
 
   <!-- ---------- SALA COLONIA Z-13 (Direcao/Gestor) ---------- -->
+  <div class="view hidden" id="view-uniformes">
+    <div class="view-header">
+      <h2>Levantamento de uniforme, tênis e mochila</h2>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" id="btn-uniforme-csv">Baixar planilha</button>
+        <button class="btn ghost" id="btn-uniforme-toggle"></button>
+      </div>
+    </div>
+    <p style="font-size:13px;color:#666;margin:-6px 0 12px">Infantil 5A e 5B não participam. Cada responsável responde por criança, na tela que abre ao entrar no app.</p>
+    <div id="uniforme-totais"></div>
+    <div id="uniforme-lista"></div>
+  </div>
+
   <div class="view hidden" id="view-sala-reservas">
     <div class="view-header">
       <h2>Reserva da sala - Colônia de Pescadores Z-13</h2>
@@ -390,6 +404,11 @@
     <div id="enquete-options-wrap" style="display:flex;flex-direction:column;gap:8px;margin:10px 0"></div>
     <button class="btn" id="btn-enquete-vote" style="width:100%" disabled>Confirmar voto</button>
   </div>
+</div>
+
+<!-- ===================== UNIFORME (levantamento obrigatorio) ===================== -->
+<div id="uniforme-overlay" class="hidden">
+  <div class="recado-card" id="uniforme-card"></div>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.5/socket.io.min.js"></script>

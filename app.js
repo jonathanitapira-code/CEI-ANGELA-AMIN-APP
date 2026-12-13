@@ -31,7 +31,7 @@
   // (a solicitacao em si e publica, na tela de login, sem precisar de conta).
   const SALA_RESERVA_ROLES = DIRECAO_ROLES;
 
-  const NAV_VIEWS = ['turmas', 'mensagens', 'cardapio', 'financeiro', 'calendario', 'usuarios', 'auditoria', 'recados', 'sala-reservas'];
+  const NAV_VIEWS = ['turmas', 'mensagens', 'cardapio', 'financeiro', 'calendario', 'usuarios', 'auditoria', 'recados', 'sala-reservas', 'uniformes'];
 
   const state = {
     user: null,
@@ -45,6 +45,7 @@
     replyingTo: null, // { id, authorName, snippet } - mensagem da turma que estou respondendo
     myPollVotes: {}, // pollId -> optionId que eu escolhi (cache local pra nao perder o "selecionado" em updates ao vivo)
     recadoQueue: [], // recados pendentes de ciencia, mostrados um de cada vez
+    uniformeQueue: [], // criancas com levantamento de uniforme pendente
     enqueteQueue: [], // enquetes pendentes de voto, mostradas um de cada vez (depois dos recados)
     auditoriaConversations: []
   };
@@ -642,6 +643,7 @@
     document.getElementById('nav-auditoria').classList.toggle('hidden', !AUDIT_DM_ROLES.includes(state.user.role));
     document.getElementById('nav-recados').classList.toggle('hidden', !RECADO_CREATE_ROLES.includes(state.user.role));
     document.getElementById('nav-sala-reservas').classList.toggle('hidden', !SALA_RESERVA_ROLES.includes(state.user.role));
+    document.getElementById('nav-uniformes').classList.toggle('hidden', !DIRECAO_ROLES.includes(state.user.role));
 
     connectSocket();
     setupNav();
@@ -929,6 +931,7 @@
     if (name === 'auditoria') loadAuditoria();
     if (name === 'recados') loadRecadosScreen();
     if (name === 'sala-reservas') loadSalaReservasAdmin();
+    if (name === 'uniformes') loadUniformesAdmin();
     // abriu a aba = viu as novidades dela
     if (name === 'calendario') { markSeen('cal'); setNavBadge('calendario', 0); }
     if (name === 'cardapio') { markSeen('card'); setNavBadge('cardapio', 0); }
@@ -2440,6 +2443,7 @@
     } catch (err) {
       // silencioso: nao trava o app se essa checagem falhar
     }
+    checkPendingUniforme();
   }
 
   function showNextEnquete() {
@@ -2447,6 +2451,7 @@
     updateUnreadNavBadges();
     if (!state.enqueteQueue.length) {
       overlay.classList.add('hidden');
+      showNextUniforme();
       return;
     }
     const e = state.enqueteQueue[0];
@@ -2480,6 +2485,113 @@
       }
     };
     overlay.classList.remove('hidden');
+  }
+
+  // ------------------------------------------------------------------
+  // Levantamento de uniforme / tenis / mochila (tela cheia para responsaveis,
+  // uma crianca por vez, depois de recados e enquetes pendentes)
+  // ------------------------------------------------------------------
+  async function checkPendingUniforme() {
+    if (!state.user || state.user.role !== 'pai') return;
+    try {
+      const data = await api('/api/uniforme/pending');
+      data.pending.forEach((c) => {
+        if (!state.uniformeQueue.some(q => q.memberId === c.memberId)) state.uniformeQueue.push(c);
+      });
+      showNextUniforme();
+    } catch (err) { /* silencioso */ }
+  }
+
+  function showNextUniforme() {
+    const overlay = document.getElementById('uniforme-overlay');
+    if (!overlay) return;
+    const bloqueado = !document.getElementById('recado-overlay').classList.contains('hidden') ||
+      !document.getElementById('enquete-overlay').classList.contains('hidden');
+    if (bloqueado) return;
+    if (!state.uniformeQueue.length) { overlay.classList.add('hidden'); return; }
+    const c = state.uniformeQueue[0];
+    const step = c.tamanho == null ? 'tamanho' : c.tenisQuer == null || (c.tenisQuer && !c.tenisNumero) ? 'tenis' : 'mochila';
+    overlay.classList.remove('hidden');
+    renderUniformeStep(c, step);
+  }
+
+  function renderUniformeStep(c, step) {
+    const card = document.getElementById('uniforme-card');
+    const head = `<div class="recado-icon">👕</div><h3>Uniforme escolar</h3>
+      <p class="recado-author">${escapeHtml(c.childName)} · ${escapeHtml(c.turmaName)}</p>`;
+    const msg = (t) => `<div class="recado-message" style="text-align:left">${t}</div>`;
+    const err = '<div class="uniforme-erro" style="color:var(--red);font-size:13px;min-height:18px"></div>';
+    const call = async (path, body) => {
+      try { await api(`/api/uniforme/${c.memberId}/${path}`, { method: 'POST', body }); return true; }
+      catch (e) { card.querySelector('.uniforme-erro').textContent = e.message; return false; }
+    };
+    const next = () => { state.uniformeQueue.shift(); showNextUniforme(); };
+
+    if (step === 'tamanho') {
+      card.innerHTML = head + msg('A prefeitura vai entregar o <b>uniforme para todas as crianças</b>. Para encomendar, precisamos saber o <b>número do tamanho</b> da criança.<br><br>Informe o número (somente o número, ex.: 6).') +
+        `<input type="number" inputmode="numeric" min="1" max="99" id="uni-tam" placeholder="Número do tamanho" style="width:100%;font-size:18px;text-align:center;margin-bottom:6px">${err}
+        <button class="btn" id="uni-ok" style="width:100%">Enviar tamanho</button>`;
+      card.querySelector('#uni-ok').onclick = async () => {
+        if (await call('tamanho', { tamanho: card.querySelector('#uni-tam').value })) {
+          c.tamanho = card.querySelector('#uni-tam').value; renderUniformeStep(c, 'tamanho_ok');
+        }
+      };
+    } else if (step === 'tamanho_ok') {
+      card.innerHTML = head + msg(`✅ Tamanho <b>${escapeHtml(c.tamanho)}</b> registrado!<br><br>Assim que a prefeitura entregar os uniformes na creche, nós entregaremos para vocês.`) +
+        '<button class="btn" id="uni-ok" style="width:100%">Continuar</button>';
+      card.querySelector('#uni-ok').onclick = () => renderUniformeStep(c, 'tenis');
+    } else if (step === 'tenis') {
+      card.innerHTML = head + msg('A prefeitura também vai disponibilizar <b>tênis</b>, mas somente para quem tiver interesse.<br><br>Você tem interesse no tênis para ' + escapeHtml(c.childName) + '?') +
+        `<div id="uni-num-wrap" class="hidden"><input type="number" inputmode="numeric" min="10" max="45" id="uni-tenis-num" placeholder="Número do tênis" style="width:100%;font-size:18px;text-align:center;margin-bottom:6px"></div>${err}
+        <div style="display:flex;gap:8px"><button class="btn ghost" id="uni-nao" style="flex:1">Não</button><button class="btn" id="uni-sim" style="flex:1">Sim</button></div>`;
+      card.querySelector('#uni-nao').onclick = async () => {
+        if (await call('tenis', { quer: false })) { c.tenisQuer = false; renderUniformeStep(c, 'mochila'); }
+      };
+      card.querySelector('#uni-sim').onclick = async () => {
+        const wrap = card.querySelector('#uni-num-wrap');
+        if (wrap.classList.contains('hidden')) { wrap.classList.remove('hidden'); card.querySelector('#uni-tenis-num').focus(); return; }
+        const n = card.querySelector('#uni-tenis-num').value;
+        if (await call('tenis', { quer: true, numero: n })) { c.tenisQuer = true; c.tenisNumero = n; renderUniformeStep(c, 'tenis_aviso'); }
+      };
+    } else if (step === 'tenis_aviso') {
+      card.innerHTML = head + msg(`✅ Interesse no tênis número <b>${escapeHtml(c.tenisNumero)}</b> registrado.<br><br>⚠️ <b>Para receber o tênis, é necessário passar na secretaria da creche para assinar o pedido.</b>`) +
+        '<button class="btn" id="uni-ok" style="width:100%">Entendi</button>';
+      card.querySelector('#uni-ok').onclick = () => renderUniformeStep(c, 'mochila');
+    } else if (step === 'mochila') {
+      card.innerHTML = head + msg('A prefeitura também vai disponibilizar <b>mochila</b>, somente para quem tiver interesse.<br><br>Você tem interesse na mochila para ' + escapeHtml(c.childName) + '?') + err +
+        '<div style="display:flex;gap:8px"><button class="btn ghost" id="uni-nao" style="flex:1">Não</button><button class="btn" id="uni-sim" style="flex:1">Sim</button></div>';
+      card.querySelector('#uni-nao').onclick = async () => { if (await call('mochila', { quer: false })) next(); };
+      card.querySelector('#uni-sim').onclick = async () => { if (await call('mochila', { quer: true })) renderUniformeStep(c, 'mochila_aviso'); };
+    } else if (step === 'mochila_aviso') {
+      card.innerHTML = head + msg('✅ Interesse na mochila registrado.<br><br>⚠️ <b>Para receber a mochila, é necessário passar na secretaria da creche para assinar o termo.</b>') +
+        '<button class="btn" id="uni-ok" style="width:100%">Entendi</button>';
+      card.querySelector('#uni-ok').onclick = next;
+    }
+  }
+
+  async function loadUniformesAdmin() {
+    const tot = document.getElementById('uniforme-totais');
+    const lista = document.getElementById('uniforme-lista');
+    let d;
+    try { d = await api('/api/uniforme/resumo'); }
+    catch (e) { lista.innerHTML = `<div class="empty-state">Erro: ${escapeHtml(e.message)}</div>`; return; }
+    const t = d.totais;
+    const tgl = document.getElementById('btn-uniforme-toggle');
+    tgl.textContent = d.ativo ? 'Encerrar levantamento' : 'Reabrir levantamento';
+    tgl.onclick = async () => { await api('/api/uniforme/config', { method: 'POST', body: { ativo: !d.ativo } }); loadUniformesAdmin(); };
+    document.getElementById('btn-uniforme-csv').onclick = () => { window.location.href = '/api/uniforme/export.csv'; };
+    const falta = t.criancas - t.responderamTamanho;
+    tot.innerHTML = `<div class="sala-ag" style="margin-bottom:14px;font-size:14px;line-height:1.7">
+      <b>${t.responderamTamanho}</b> de <b>${t.criancas}</b> crianças com tamanho informado (faltam ${falta}).<br>
+      Tênis: <b>${t.tenisSim}</b> querem · ${t.tenisNao} não querem · Mochila: <b>${t.mochilaSim}</b> querem · ${t.mochilaNao} não querem.
+      ${d.ativo ? '' : '<br><b>Levantamento encerrado</b> (pais não veem mais a tela).'}</div>`;
+    const sn = (v) => v === true ? 'Sim' : v === false ? 'Não' : '—';
+    const porTurma = {};
+    d.criancas.forEach(c => { (porTurma[c.turmaName] = porTurma[c.turmaName] || []).push(c); });
+    lista.innerHTML = Object.keys(porTurma).map((turma) => `<h3 style="margin:14px 0 6px">${escapeHtml(turma)}</h3>
+      <div style="overflow-x:auto"><table class="uni-tab"><tr><th>Criança</th><th>Responsável</th><th>Tam.</th><th>Tênis</th><th>Nº</th><th>Mochila</th></tr>
+      ${porTurma[turma].map(c => `<tr><td>${escapeHtml(c.childName)}</td><td>${escapeHtml(c.parentName)}</td><td>${c.tamanho ? escapeHtml(c.tamanho) : '<i>pendente</i>'}</td><td>${sn(c.tenisQuer)}</td><td>${c.tenisNumero ? escapeHtml(c.tenisNumero) : '—'}</td><td>${sn(c.mochilaQuer)}</td></tr>`).join('')}
+      </table></div>`).join('') || '<div class="empty-state">Nenhuma criança cadastrada.</div>';
   }
 
   async function loadEnquetesScreen() {
