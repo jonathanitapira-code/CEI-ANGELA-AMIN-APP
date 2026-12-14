@@ -328,3 +328,6 @@ Responsáveis veem uma tela cheia por criança (depois de recados/enquetes): tam
 
 ## Equipe que também é responsável por aluno
 Quem está numa turma com nome de criança cadastrado aparece como **Responsável** naquela turma (mensagens e lista de participantes), e continua como professora/auxiliar nas outras. Direção/professora define em Participantes → "+ aluno". O levantamento de uniforme considera qualquer pessoa com criança cadastrada, não só o papel "Responsável".
+
+## Cadastro de famílias em lote
+Aba Mais → **Famílias** (direção/gestor): escolha a turma, cole do Excel (Criança, Nascimento, Telefone, Responsável) ou anexe CSV. Cria conta (login = telefone, senha inicial = data de nascimento ddmmaaaa, troca obrigatória no 1º acesso), coloca na turma com o nome da criança e mostra um botão **WhatsApp** com a mensagem pronta (link + passo a passo Android/iPhone).

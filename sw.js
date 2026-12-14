@@ -16,7 +16,7 @@
 // baixar tudo de novo automaticamente, em vez de continuar usando uma copia
 // antiga guardada no celular.
 // ---------------------------------------------------------------------------
-const CACHE_VERSION = 'cei-angela-amin-v10';
+const CACHE_VERSION = 'cei-angela-amin-v12';
 
 const APP_SHELL = [
   '/',

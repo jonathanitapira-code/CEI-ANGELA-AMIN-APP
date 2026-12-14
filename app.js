@@ -31,7 +31,7 @@
   // (a solicitacao em si e publica, na tela de login, sem precisar de conta).
   const SALA_RESERVA_ROLES = DIRECAO_ROLES;
 
-  const NAV_VIEWS = ['turmas', 'mensagens', 'cardapio', 'financeiro', 'calendario', 'usuarios', 'auditoria', 'recados', 'sala-reservas', 'uniformes'];
+  const NAV_VIEWS = ['turmas', 'mensagens', 'cardapio', 'financeiro', 'calendario', 'usuarios', 'auditoria', 'recados', 'sala-reservas', 'uniformes', 'familias'];
 
   const state = {
     user: null,
@@ -645,6 +645,8 @@
     document.getElementById('recados-admin').classList.toggle('hidden', !RECADO_CREATE_ROLES.includes(state.user.role));
     document.getElementById('nav-sala-reservas').classList.toggle('hidden', !SALA_RESERVA_ROLES.includes(state.user.role));
     document.getElementById('nav-uniformes').classList.toggle('hidden', !DIRECAO_ROLES.includes(state.user.role));
+    document.getElementById('nav-familias').classList.toggle('hidden', !DIRECAO_ROLES.includes(state.user.role));
+    if (state.user.mustChangePassword) openForcePasswordModal();
 
     connectSocket();
     setupNav();
@@ -948,6 +950,7 @@
     if (name === 'recados') { renderPendenciasRecados(); checkPendingRecados(); if (RECADO_CREATE_ROLES.includes(state.user.role)) loadRecadosScreen(); }
     if (name === 'sala-reservas') loadSalaReservasAdmin();
     if (name === 'uniformes') loadUniformesAdmin();
+    if (name === 'familias') loadFamiliasScreen();
     // abriu a aba = viu as novidades dela
     if (name === 'calendario') { markSeen('cal'); setNavBadge('calendario', 0); }
     if (name === 'cardapio') { markSeen('card'); setNavBadge('cardapio', 0); }
@@ -2669,6 +2672,107 @@
         '<button class="btn" id="uni-ok" style="width:100%">Entendi</button>';
       card.querySelector('#uni-ok').onclick = next;
     }
+  }
+
+  // ------------------------------------------------------------------
+  // Primeiro acesso: troca obrigatoria da senha (contas criadas pela creche)
+  // ------------------------------------------------------------------
+  function openForcePasswordModal() {
+    if (document.getElementById('force-pass')) return;
+    const bd = el(`<div class="modal-backdrop" id="force-pass"><div class="modal">
+      <h3>Crie sua senha</h3>
+      <p style="font-size:13px;color:#666">Por segurança, troque a senha inicial por uma senha só sua (mínimo 6 caracteres).</p>
+      <div class="field"><label>Nova senha</label><input type="password" id="fp-1" autocomplete="new-password" /></div>
+      <div class="field"><label>Repita a nova senha</label><input type="password" id="fp-2" autocomplete="new-password" /></div>
+      <div class="error-msg" id="fp-err"></div>
+      <div class="modal-actions"><button class="btn" id="fp-ok" style="width:100%">Salvar senha</button></div>
+    </div></div>`);
+    document.body.appendChild(bd);
+    bd.querySelector('#fp-ok').addEventListener('click', async () => {
+      const p1 = bd.querySelector('#fp-1').value, p2 = bd.querySelector('#fp-2').value;
+      const err = bd.querySelector('#fp-err');
+      if (p1.length < 6) { err.textContent = 'A senha precisa ter pelo menos 6 caracteres'; return; }
+      if (p1 !== p2) { err.textContent = 'As senhas não são iguais'; return; }
+      try {
+        await api('/api/me/change-password', { method: 'POST', body: { newPassword: p1 } });
+        state.user.mustChangePassword = false;
+        bd.remove();
+      } catch (e) { err.textContent = e.message; }
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // Cadastro em lote de familias + mensagem de WhatsApp com instrucoes
+  // ------------------------------------------------------------------
+  function mensagemBoasVindas(telefone, senha) {
+    const tel = telefone.length === 11 ? `(${telefone.slice(0, 2)}) ${telefone.slice(2, 7)}-${telefone.slice(7)}` : telefone;
+    return `Olá! Aqui é a CEI Ângela Amin. Já cadastramos você no nosso aplicativo, onde vamos enviar recados, avisos, cardápio e calendário.\n\n` +
+      `Acesse: ${location.origin}\n` +
+      `Telefone: ${tel}\n` +
+      `Senha inicial: ${senha} (data de nascimento da criança, só números). No primeiro acesso o aplicativo pede para você criar uma senha nova.\n\n` +
+      `ANDROID: abra o link no Chrome, toque nos 3 pontinhos (canto superior) e em "Instalar aplicativo" ou "Adicionar à tela inicial". Permita as notificações quando o aplicativo pedir.\n\n` +
+      `IPHONE: abra o link no Safari, toque no botão Compartilhar (quadrado com seta para cima), role e toque em "Adicionar à Tela de Início", depois em "Adicionar". Abra o aplicativo pelo ícone novo e permita as notificações.\n\n` +
+      `Qualquer dúvida, é só falar com a secretaria. Obrigada!`;
+  }
+
+  function parseFamiliasTexto(txt) {
+    const linhas = txt.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    if (!linhas.length) return [];
+    const delim = linhas[0].includes('\t') ? '\t' : (linhas[0].split(';').length >= linhas[0].split(',').length ? ';' : ',');
+    const rows = linhas.map(l => l.split(delim).map(c => c.trim().replace(/^"|"$/g, '')));
+    if (/crian/i.test(rows[0][0]) || /nasc/i.test(rows[0][1] || '')) rows.shift();
+    return rows.map(c => ({ crianca: c[0] || '', nascimento: c[1] || '', telefone: c[2] || '', responsavel: c[3] || '' }));
+  }
+
+  async function loadFamiliasScreen() {
+    const sel = document.getElementById('fam-turma');
+    if (!sel.options.length) {
+      try {
+        const data = await api('/api/turmas');
+        sel.innerHTML = data.turmas.map(t => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join('');
+      } catch (e) { sel.innerHTML = ''; }
+    }
+    if (document.getElementById('fam-cadastrar').dataset.bound) return;
+    document.getElementById('fam-cadastrar').dataset.bound = '1';
+    document.getElementById('fam-arquivo').addEventListener('change', async (e) => {
+      const f = e.target.files[0];
+      if (f) document.getElementById('fam-texto').value = await f.text();
+    });
+    document.getElementById('fam-modelo').addEventListener('click', () => {
+      const csv = '﻿Criança;Nascimento;Telefone;Responsável\r\nMaria Silva;15/03/2025;(48) 99999-1111;Ana Silva\r\n';
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+      a.download = 'modelo_cadastro_familias.csv';
+      a.click();
+    });
+    document.getElementById('fam-cadastrar').addEventListener('click', async () => {
+      const rows = parseFamiliasTexto(document.getElementById('fam-texto').value);
+      const out = document.getElementById('fam-resultado');
+      if (!rows.length) { out.innerHTML = '<div class="empty-state">Cole as linhas ou anexe o arquivo primeiro.</div>'; return; }
+      const turmaId = Number(sel.value);
+      const turmaNome = sel.options[sel.selectedIndex].text;
+      if (!confirm(`Cadastrar ${rows.length} criança(s) na turma "${turmaNome}"?`)) return;
+      out.innerHTML = '<div class="empty-state">Cadastrando…</div>';
+      try {
+        const data = await api('/api/admin/importar-familias', { method: 'POST', body: { turmaId, rows } });
+        const ok = data.results.filter(r => r.status !== 'erro').length;
+        out.innerHTML = `<p><b>${ok}</b> de ${data.results.length} cadastradas.</p><div id="fam-lista"></div>`;
+        const lista = out.querySelector('#fam-lista');
+        data.results.forEach((r) => {
+          const linha = el(`<div class="pend-card" style="border-left-color:${r.status === 'erro' ? '#d13b2e' : '#3fa845'}">
+            <div class="pend-corpo"><b>${escapeHtml(r.crianca || '(sem nome)')}</b>
+            <p>${r.status === 'criado' ? 'Conta criada · ' + escapeHtml(r.telefone) : r.status === 'ja_existia' ? 'Já tinha conta, só colocado na turma · ' + escapeHtml(r.telefone) : escapeHtml(r.motivo)}</p></div>
+          </div>`);
+          if (r.status === 'criado') {
+            const msg = mensagemBoasVindas(r.telefone, r.senha);
+            const b = el('<button class="btn">WhatsApp</button>');
+            b.addEventListener('click', () => window.open(`https://wa.me/55${r.telefone}?text=${encodeURIComponent(msg)}`, '_blank'));
+            linha.appendChild(b);
+          }
+          lista.appendChild(linha);
+        });
+      } catch (e) { out.innerHTML = `<div class="empty-state">Erro: ${escapeHtml(e.message)}</div>`; }
+    });
   }
 
   async function loadUniformesAdmin() {

@@ -396,6 +396,9 @@ const userColumns = db.prepare('PRAGMA table_info(users)').all().map(c => c.name
 if (!userColumns.includes('active')) {
   db.exec('ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1');
 }
+if (!userColumns.includes('must_change_password')) {
+  db.exec('ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0');
+}
 const messageColumns = db.prepare('PRAGMA table_info(messages)').all().map(c => c.name);
 if (!messageColumns.includes('reply_to_message_id')) {
   db.exec('ALTER TABLE messages ADD COLUMN reply_to_message_id INTEGER');
@@ -863,6 +866,7 @@ function publicUser(u) {
     phone: u.phone,
     role: u.role,
     roleLabel: ROLE_LABELS[u.role],
+    mustChangePassword: u.must_change_password === 1,
     avatarUrl: u.avatar_filename ? `/api/avatar/${u.id}` : null
   };
 }
@@ -959,6 +963,27 @@ function normalizePhone(raw) {
   return (raw || '').replace(/\D/g, '');
 }
 
+// Celulares do Brasil: o WhatsApp mostra alguns numeros antigos sem o "9" extra
+// (ex: 48 9861-3601 em vez de 48 99861-3601). Guardamos sempre a versao com o 9
+// e, no login, aceitamos tanto com quanto sem ele.
+function canonPhone(raw) {
+  let p = normalizePhone(raw);
+  if ((p.length === 12 || p.length === 13) && p.startsWith('55')) p = p.slice(2);
+  if (p.length === 10 && /[6-9]/.test(p[2])) p = p.slice(0, 2) + '9' + p.slice(2);
+  return p;
+}
+function phoneVariants(raw) {
+  const c = canonPhone(raw);
+  const out = new Set([c, normalizePhone(raw)]);
+  if (c.length === 11 && c[2] === '9') out.add(c.slice(0, 2) + c.slice(3));
+  return Array.from(out).filter(Boolean);
+}
+function findUserByPhone(raw) {
+  const v = phoneVariants(raw);
+  if (!v.length) return null;
+  return db.prepare(`SELECT * FROM users WHERE phone IN (${v.map(() => '?').join(',')}) ORDER BY id LIMIT 1`).get(...v);
+}
+
 app.post('/api/register', (req, res) => {
   const { name, password, role, staffCode } = req.body;
   const phone = normalizePhone(req.body.phone);
@@ -981,7 +1006,7 @@ app.post('/api/register', (req, res) => {
     loginRegistrarFalha(req, 'equipe');
     return res.status(403).json({ error: 'Codigo da equipe invalido. Peça o codigo a direcao da creche.' });
   }
-  const existing = db.prepare('SELECT id FROM users WHERE phone = ?').get(phone);
+  const existing = findUserByPhone(phone);
   if (existing) return res.status(409).json({ error: 'Ja existe uma conta com este numero de telefone' });
 
   const hash = bcrypt.hashSync(password, 10);
@@ -1000,7 +1025,7 @@ app.post('/api/login', (req, res) => {
   if (loginBloqueado(req, phone)) {
     return res.status(429).json({ error: 'Muitas tentativas erradas. Aguarde 15 minutos e tente de novo.' });
   }
-  const user = db.prepare('SELECT * FROM users WHERE phone = ?').get(phone);
+  const user = findUserByPhone(phone);
   if (!user || !bcrypt.compareSync(password || '', user.password_hash)) {
     loginRegistrarFalha(req, phone);
     return res.status(401).json({ error: 'Telefone ou senha invalidos' });
@@ -1048,6 +1073,85 @@ app.post('/api/admin/users/:id/reset-password', requireAuth, requireRole(...DIRE
   const hash = bcrypt.hashSync(newPassword, 10);
   db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, targetId);
   res.json({ ok: true });
+});
+
+
+// Troca da propria senha (usada no primeiro acesso de quem foi cadastrado pela creche).
+app.post('/api/me/change-password', requireAuth, (req, res) => {
+  const { newPassword } = req.body;
+  if (!newPassword || String(newPassword).length < 6) {
+    return res.status(400).json({ error: 'A nova senha precisa ter pelo menos 6 caracteres' });
+  }
+  db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?')
+    .run(bcrypt.hashSync(String(newPassword), 10), req.user.id);
+  res.json({ ok: true });
+});
+
+// Cadastro em lote de familias (Direcao/Gestor): cria a conta do responsavel
+// (telefone + senha inicial = data de nascimento da crianca, ddmmaaaa) e ja
+// coloca na turma com o nome da crianca. Quem ja tem conta so e colocado na turma.
+app.post('/api/admin/importar-familias', requireAuth, requireRole(...DIRECAO_ROLES), (req, res) => {
+  const turma = db.prepare('SELECT * FROM turmas WHERE id = ?').get(req.body.turmaId);
+  if (!turma) return res.status(404).json({ error: 'Turma nao encontrada' });
+  const rows = Array.isArray(req.body.rows) ? req.body.rows.slice(0, 300) : [];
+  const results = [];
+  rows.forEach((r) => {
+    const crianca = String(r.crianca || '').trim();
+    const out = { crianca, telefone: '', status: 'erro', motivo: '' };
+    try {
+      if (!crianca) throw new Error('Sem nome da crianca');
+      const norm = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
+      const d = String(r.nascimento || '').replace(/\D/g, '');
+      let senha = null;
+      if (d.length === 8) {
+        const dd = Number(d.slice(0, 2)), mm = Number(d.slice(2, 4));
+        if (dd >= 1 && dd <= 31 && mm >= 1 && mm <= 12) senha = d;
+      }
+      const alvos = []; // contas que serao colocadas na turma
+      let criado = false;
+      const phoneRaw = normalizePhone(r.telefone);
+      if (!phoneRaw) {
+        // sem telefone: procura quem ja tem essa crianca cadastrada em outra turma
+        const alvoNome = norm(crianca);
+        const ids = new Set();
+        db.prepare('SELECT user_id, child_name FROM turma_members WHERE child_name IS NOT NULL').all()
+          .forEach((m) => { if (norm(m.child_name) === alvoNome) ids.add(m.user_id); });
+        if (!ids.size) throw new Error('Sem telefone e a crianca nao esta cadastrada em nenhuma turma');
+        ids.forEach((id) => alvos.push(db.prepare('SELECT * FROM users WHERE id = ?').get(id)));
+        out.telefone = 'já cadastrada';
+      } else {
+        const phone = canonPhone(phoneRaw);
+        out.telefone = phone;
+        if (phone.length < 10 || phone.length > 11) throw new Error('Telefone invalido (use DDD + numero)');
+        let user = findUserByPhone(phone);
+        if (!user) {
+          if (!senha) throw new Error('Data de nascimento invalida (use dd/mm/aaaa)');
+          const nome = String(r.responsavel || '').trim() || ('Responsável de ' + crianca.split(/\s+/)[0]);
+          const info = db.prepare('INSERT INTO users (name, phone, password_hash, role, must_change_password) VALUES (?, ?, ?, ?, 1)')
+            .run(nome, phone, bcrypt.hashSync(senha, 10), 'pai');
+          user = db.prepare('SELECT * FROM users WHERE id = ?').get(info.lastInsertRowid);
+          criado = true;
+          out.senha = senha;
+        }
+        alvos.push(user);
+      }
+      let colocados = 0;
+      alvos.forEach((user) => {
+        const ja = db.prepare('SELECT child_name FROM turma_members WHERE turma_id = ? AND user_id = ?').get(turma.id, user.id);
+        if (ja) {
+          if (!ja.child_name) db.prepare('UPDATE turma_members SET child_name = ? WHERE turma_id = ? AND user_id = ?').run(crianca, turma.id, user.id);
+          return;
+        }
+        db.prepare('INSERT INTO turma_members (turma_id, user_id, child_name) VALUES (?, ?, ?)').run(turma.id, user.id, crianca);
+        colocados += 1;
+      });
+      if (!criado && !colocados) throw new Error('Ja estava nesta turma');
+      out.status = criado ? 'criado' : 'ja_existia';
+      out.responsavel = alvos.map(u => u.name).join(' / ');
+    } catch (e) { out.motivo = e.message; }
+    results.push(out);
+  });
+  res.json({ turma: turma.name, results });
 });
 
 // Corrige o papel de alguem que se cadastrou errado (ex: marcou "Responsavel"
