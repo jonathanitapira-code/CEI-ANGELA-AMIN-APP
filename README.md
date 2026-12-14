@@ -314,3 +314,9 @@ Tela pública e aba de gestão mostram um calendário do mês (Dom–Sáb) com d
 
 ## Levantamento de uniforme, tênis e mochila
 Responsáveis veem uma tela cheia por criança (depois de recados/enquetes): tamanho do uniforme → confirmação de registro → interesse em tênis (com número, aviso de assinar na secretaria) → interesse em mochila (aviso de assinar o termo). Infantil 5A/5B ficam de fora (pelo nome da turma). Aba "Uniformes" (direção/gestor): totais, lista por turma, planilha CSV e botão encerrar/reabrir. Novas tabelas: `uniforme_respostas`, `uniforme_config`.
+
+## Segurança e velocidade
+- Tela pública da sala não mostra mais nome/telefone de quem pediu (só data, horário, entidade e tipo).
+- Limite de tentativas de login e do código da equipe (8 erros em 15 min bloqueiam por 15 min); senha mínima de 6 caracteres no cadastro.
+- Cookie com `sameSite: lax`/`httpOnly`; cabeçalhos de segurança; compressão gzip (`compression`) e índices no banco para deixar o app mais rápido.
+- Confirme no Render que `SESSION_SECRET` e `STAFF_CODE` estão definidos (senão valem os padrões públicos do código).

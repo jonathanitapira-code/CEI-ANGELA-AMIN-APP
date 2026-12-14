@@ -28,6 +28,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const express = require('express');
 const session = require('express-session');
+const compression = require('compression');
 const bcrypt = require('bcryptjs');
 const multer = require('multer');
 const Database = require('better-sqlite3');
@@ -377,6 +378,16 @@ CREATE TABLE IF NOT EXISTS uniforme_config (
 INSERT OR IGNORE INTO uniforme_config (id, ativo) VALUES (1, 1);
 `);
 
+// Indices: deixam as consultas (mensagens, nao lidas, turmas) rapidas mesmo
+// com muitas mensagens guardadas.
+[
+  'CREATE INDEX IF NOT EXISTS idx_messages_turma ON messages(turma_id, id)',
+  'CREATE INDEX IF NOT EXISTS idx_dm_conv ON dm_messages(conversation_id, id)',
+  'CREATE INDEX IF NOT EXISTS idx_members_user ON turma_members(user_id)',
+  'CREATE INDEX IF NOT EXISTS idx_attach_turma ON attachments(turma_id)',
+  'CREATE INDEX IF NOT EXISTS idx_attach_conv ON attachments(conversation_id)'
+].forEach((sql) => { try { db.exec(sql); } catch (e) { /* tabela/coluna diferente: ignora */ } });
+
 // Migracao segura para bancos que ja existiam antes da coluna "active" existir:
 // "CREATE TABLE IF NOT EXISTS" nao adiciona colunas novas em uma tabela que ja
 // existe no disco, entao aqui verificamos manualmente se a coluna ja existe e,
@@ -487,8 +498,42 @@ const server = http.createServer(app);
 const io = new Server(server);
 
 app.set('trust proxy', 1); // necessario para cookies funcionarem certo atras do proxy HTTPS do Render
+app.use(compression()); // comprime as respostas (HTML/JS/CSS/JSON) - app abre bem mais rapido no 4G
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+
+// Cabecalhos de seguranca basicos
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('Strict-Transport-Security', 'max-age=15552000');
+  next();
+});
+
+// Limite de tentativas de login/cadastro: protege contra quem tenta adivinhar
+// senhas. 8 erros em 15 minutos (mesmo telefone ou mesmo IP) bloqueiam por 15 min.
+const loginFalhas = new Map();
+function loginChaves(req, phone) { return ['ip:' + req.ip, 'tel:' + phone]; }
+function loginBloqueado(req, phone) {
+  const agora = Date.now();
+  return loginChaves(req, phone).some((k) => {
+    const f = loginFalhas.get(k);
+    if (!f) return false;
+    if (agora - f.inicio > 15 * 60 * 1000) { loginFalhas.delete(k); return false; }
+    return f.n >= 8;
+  });
+}
+function loginRegistrarFalha(req, phone) {
+  const agora = Date.now();
+  loginChaves(req, phone).forEach((k) => {
+    const f = loginFalhas.get(k);
+    if (!f || agora - f.inicio > 15 * 60 * 1000) loginFalhas.set(k, { n: 1, inicio: agora });
+    else f.n += 1;
+  });
+}
+function loginLimpar(req, phone) { loginFalhas.delete('tel:' + phone); }
+setInterval(() => { const a = Date.now(); loginFalhas.forEach((f, k) => { if (a - f.inicio > 15 * 60 * 1000) loginFalhas.delete(k); }); }, 10 * 60 * 1000).unref();
 
 const sessionMiddleware = session({
   secret: SESSION_SECRET,
@@ -496,6 +541,8 @@ const sessionMiddleware = session({
   saveUninitialized: false,
   cookie: {
     maxAge: 1000 * 60 * 60 * 24 * 30, // 30 dias
+    httpOnly: true,
+    sameSite: 'lax',
     secure: 'auto' // usa cookie seguro automaticamente quando servido via HTTPS (Render), sem quebrar o localhost
   }
 });
@@ -921,10 +968,17 @@ app.post('/api/register', (req, res) => {
   if (phone.length < 10 || phone.length > 13) {
     return res.status(400).json({ error: 'Numero de telefone invalido (informe DDD + numero)' });
   }
+  if (String(password).length < 6) {
+    return res.status(400).json({ error: 'A senha precisa ter pelo menos 6 caracteres' });
+  }
   if (!ALL_ROLES.includes(role)) {
     return res.status(400).json({ error: 'Papel invalido' });
   }
+  if (STAFF_ROLES.includes(role) && loginBloqueado(req, 'equipe')) {
+    return res.status(429).json({ error: 'Muitas tentativas. Aguarde 15 minutos.' });
+  }
   if (STAFF_ROLES.includes(role) && staffCode !== STAFF_CODE) {
+    loginRegistrarFalha(req, 'equipe');
     return res.status(403).json({ error: 'Codigo da equipe invalido. Peça o codigo a direcao da creche.' });
   }
   const existing = db.prepare('SELECT id FROM users WHERE phone = ?').get(phone);
@@ -943,10 +997,15 @@ app.post('/api/register', (req, res) => {
 app.post('/api/login', (req, res) => {
   const phone = normalizePhone(req.body.phone);
   const { password } = req.body;
+  if (loginBloqueado(req, phone)) {
+    return res.status(429).json({ error: 'Muitas tentativas erradas. Aguarde 15 minutos e tente de novo.' });
+  }
   const user = db.prepare('SELECT * FROM users WHERE phone = ?').get(phone);
   if (!user || !bcrypt.compareSync(password || '', user.password_hash)) {
+    loginRegistrarFalha(req, phone);
     return res.status(401).json({ error: 'Telefone ou senha invalidos' });
   }
+  loginLimpar(req, phone);
   if (!user.active) {
     return res.status(403).json({ error: 'Esta conta foi removida. Fale com a direcao da creche.' });
   }
@@ -2629,7 +2688,13 @@ app.get('/api/sala-reservas/public', (req, res) => {
     WHERE status = 'confirmado' AND end_date >= date('now', '-3 hours')
     ORDER BY start_date ASC, start_time ASC
   `).all();
-  res.json({ reservas: rows.map(salaReservaPayload) });
+  // Tela publica: so mostra data/horario/entidade/tipo. Nome e telefone de quem
+  // pediu so aparecem para a direcao (dentro do app logado).
+  res.json({ reservas: rows.map((r) => {
+    const p = salaReservaPayload(r);
+    return { id: p.id, entityName: p.entityName, startDate: p.startDate, endDate: p.endDate,
+             startTime: p.startTime, endTime: p.endTime, tipo: p.tipo, status: p.status };
+  }) });
 });
 
 // Solicitacao de reserva - publica (sem login), pois quem usa a sala nem
