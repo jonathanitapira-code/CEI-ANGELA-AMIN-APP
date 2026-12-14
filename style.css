@@ -648,3 +648,68 @@ table.fin-table { border: none; border-radius: var(--radius); box-shadow: var(--
 .pend-vazio-icone { width: 54px; height: 54px; border-radius: 50%; background: #e8f6e9; color: var(--green); font-size: 26px; font-weight: 800; display: flex; align-items: center; justify-content: center; margin: 0 auto 10px; }
 @media (max-width: 480px) { .pend-card { flex-wrap: wrap; } .pend-card .btn { width: 100%; } }
 .btn-later { display: block; width: 100%; margin-top: 10px; background: none; border: none; color: var(--gray-light); font-size: 13px; text-decoration: underline; padding: 8px; }
+
+/* =====================================================================
+   CELULAR PRIMEIRO - toques maiores, sem zoom, janelas de baixo, chat
+   ===================================================================== */
+html { -webkit-text-size-adjust: 100%; }
+button, .turma-card, .pend-card { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+body { overscroll-behavior-y: none; }
+
+@media (max-width: 700px) {
+  /* topo compacto: logo + nome em uma linha, so icones nos botoes */
+  .topbar { gap: 8px; padding: 8px 12px; }
+  .topbar img.logo { width: 36px; height: 36px; }
+  .topbar .brand { min-width: 0; }
+  .topbar .brand b { font-size: 15px; white-space: nowrap; }
+  .topbar .user-chip { padding: 3px; background: none; }
+  .topbar .btn.ghost { width: 38px; height: 38px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; }
+  .topbar .btn.ghost .lbl { display: none; }
+  .topbar .btn.ghost .ico { font-size: 17px; }
+
+  /* campos grandes (16px evita o zoom automatico do iPhone) */
+  input, select, textarea, .field input, .field select, .field textarea, .search-input { font-size: 16px !important; }
+  .field input, .field select { min-height: 46px; }
+  .btn { min-height: 44px; }
+
+  .view { padding: 14px 12px; }
+  .view-header { flex-wrap: wrap; gap: 10px; }
+  .view-header h2 { font-size: 22px; }
+  .turma-grid { grid-template-columns: 1fr; }
+  .turma-card { padding: 14px; }
+  .tc-icon { width: 50px; height: 50px; }
+  .tc-body h3 { font-size: 16px; }
+
+  /* janelas abrem de baixo, como em apps de verdade */
+  .modal-backdrop { align-items: flex-end; padding: 0; }
+  .modal { max-width: none; width: 100%; border-radius: 24px 24px 0 0; padding: 22px 18px calc(22px + env(safe-area-inset-bottom)); max-height: 92vh; }
+  .modal-actions { flex-wrap: wrap; }
+  .modal-actions .btn { flex: 1; }
+  #recado-overlay, #enquete-overlay, #uniforme-overlay { align-items: flex-end; padding: 0; }
+  #recado-overlay .recado-card, #enquete-overlay .recado-card, #uniforme-overlay .recado-card {
+    max-width: none; border-radius: 26px 26px 0 0; padding: 24px 18px calc(22px + env(safe-area-inset-bottom)); max-height: 92vh; overflow: auto;
+  }
+
+  /* chat ocupa a tela toda */
+  .chat-wrap { height: calc(100vh - 56px); height: calc(100dvh - 56px); }
+  .chat-header { flex-wrap: wrap; gap: 6px; padding: 8px 10px; }
+  .chat-header h3 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; }
+  .chat-header .btn { padding: 7px 10px; font-size: 12px; min-height: 36px; }
+  .chat-messages { padding: 12px 10px; }
+  .msg { max-width: 88%; }
+  .msg .bubble { font-size: 15px; }
+  .chat-input-bar { padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); }
+  .chat-input-bar textarea { font-size: 16px; }
+  .icon-btn { width: 44px; height: 44px; }
+
+  /* tabelas e calendario */
+  table.fin-table { display: block; overflow-x: auto; white-space: nowrap; }
+  .cal-day { min-height: 52px; padding: 3px; }
+  .cal-event-chip { font-size: 9px; }
+  .cal-nav h3 { min-width: 0; font-size: 17px; }
+  .date-picker-row { flex-wrap: wrap; }
+  .sala-publica-header { flex-wrap: wrap; }
+
+  /* barra de baixo um pouco maior para o polegar */
+  .nav-tabs > button { padding: 6px 0; font-size: 10.5px; }
+}

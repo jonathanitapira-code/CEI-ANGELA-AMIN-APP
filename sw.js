@@ -16,7 +16,7 @@
 // baixar tudo de novo automaticamente, em vez de continuar usando uma copia
 // antiga guardada no celular.
 // ---------------------------------------------------------------------------
-const CACHE_VERSION = 'cei-angela-amin-v7';
+const CACHE_VERSION = 'cei-angela-amin-v9';
 
 const APP_SHELL = [
   '/',
@@ -69,8 +69,23 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Demais arquivos estaticos (css/js/imagens/libs do cdn): responde do cache
-  // na hora (app abre rapido) e atualiza o cache por baixo dos panos.
+  // HTML/CSS/JS do proprio app: rede primeiro (sempre a versao mais nova);
+  // se estiver sem internet, usa a copia guardada.
+  const isAppFile = url.origin === self.location.origin && /\.(css|js|html)$|^\/$/.test(url.pathname);
+  if (isAppFile) {
+    event.respondWith(
+      fetch(req).then((res) => {
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE_VERSION).then((cache) => cache.put(req, copy)).catch(() => {});
+        }
+        return res;
+      }).catch(() => caches.match(req))
+    );
+    return;
+  }
+
+  // Imagens e bibliotecas do cdn: responde do cache na hora e atualiza por baixo dos panos.
   event.respondWith(
     caches.match(req).then((cached) => {
       const fetchPromise = fetch(req)
