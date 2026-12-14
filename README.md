@@ -325,3 +325,6 @@ Responsáveis veem uma tela cheia por criança (depois de recados/enquetes): tam
 - Navegação por barra de ícones embaixo (Turmas, Mensagens, Recados, Cardápio, Calendário e "Mais": Financeiro, Uniformes, Sala, Usuários, Auditoria).
 - Cartões arredondados com sombra suave, turmas com ícone colorido, botões e campos mais modernos.
 - Aba **Recados** agora aparece para todos: lista recados/enquetes/uniforme ainda não respondidos. As telas obrigatórias ganharam "Responder depois" e o que ficou pendente aparece nessa aba (com número no ícone).
+
+## Equipe que também é responsável por aluno
+Quem está numa turma com nome de criança cadastrado aparece como **Responsável** naquela turma (mensagens e lista de participantes), e continua como professora/auxiliar nas outras. Direção/professora define em Participantes → "+ aluno". O levantamento de uniforme considera qualquer pessoa com criança cadastrada, não só o papel "Responsável".

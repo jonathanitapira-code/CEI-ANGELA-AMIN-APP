@@ -711,6 +711,10 @@
         await promptChildNameAndJoin();
       }
     } else {
+      if (confirm('Voce e mae/pai/responsavel de um aluno desta turma?\n\nOK = informar o nome da crianca (voce aparece como Responsavel nesta turma).\nCancelar = entrar so como equipe.')) {
+        await promptChildNameAndJoin();
+        return;
+      }
       try {
         await api('/api/turmas/join', { method: 'POST', body: { code: state.inviteCode, childName: '' } });
       } catch (err) { /* usuario da equipe pode nao precisar/conseguir entrar */ }
@@ -978,7 +982,7 @@
             <button class="icon-btn-sm btn-edit-turma" title="Renomear turma">✏️</button>
             <button class="icon-btn-sm btn-delete-turma" title="Excluir turma">🗑</button>
           </div>` : ''}
-        <div class="tc-row"><div class="tc-icon" style="background:${TURMA_CORES[t.id % TURMA_CORES.length]}"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></div>
+        <div class="tc-row"><div class="tc-icon" style="background:${TURMA_CORES[t.id % TURMA_CORES.length]}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></div>
         <div class="tc-body"><h3>${escapeHtml(t.name)} ${t.unread_count > 0 ? `<span class="unread-badge">${t.unread_count}</span>` : ''}</h3>
         <p>${t.member_count} participante(s)</p></div></div>
       </div>`);
@@ -1178,6 +1182,7 @@
           ${m.child_name ? `<div class="child">Responsavel por: ${escapeHtml(m.child_name)}</div>` : ''}
         </div>
         <div class="spacer"></div>
+        ${data.canManage && m.staff ? `<button class="remove-member" style="color:var(--blue)" data-child-user="${m.id}" data-child-cur="${escapeHtml(m.child_name || '')}">${m.child_name ? 'editar aluno' : '+ aluno'}</button>` : ''}
         ${data.canManage && m.id !== state.user.id ? `<button class="remove-member" data-remove-user="${m.id}">remover</button>` : ''}
       </div>`).join('');
     const modal = openModal(`
@@ -1198,6 +1203,16 @@
         } catch (err) {
           alert('Erro ao remover: ' + err.message);
         }
+      });
+    });
+    modal.querySelectorAll('[data-child-user]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const nome = prompt('Esta pessoa tambem e responsavel por um aluno DESTA turma?\nDigite o nome da crianca (deixe em branco para remover):', btn.dataset.childCur || '');
+        if (nome === null) return;
+        try {
+          await api(`/api/turmas/${turmaId}/members/${btn.dataset.childUser}/child`, { method: 'PUT', body: { childName: nome } });
+          renderMembersModal();
+        } catch (err) { alert('Erro: ' + err.message); }
       });
     });
     const addBtn = document.getElementById('btn-add-member');
@@ -1231,6 +1246,10 @@
         if (row.dataset.role === 'pai') {
           childName = prompt('Nome da crianca que essa pessoa representa:') || '';
           if (!childName.trim()) return;
+        } else {
+          const r = prompt('Se esta pessoa tambem e mae/pai/responsavel de um aluno desta turma, digite o nome da crianca.\nDeixe em branco se ela entra so como equipe (professora/auxiliar).');
+          if (r === null) return;
+          childName = r;
         }
         try {
           await api(`/api/turmas/${turmaId}/members`, { method: 'POST', body: { userId, childName } });
@@ -2567,7 +2586,7 @@
   // uma crianca por vez, depois de recados e enquetes pendentes)
   // ------------------------------------------------------------------
   async function checkPendingUniforme() {
-    if (!state.user || state.user.role !== 'pai') return;
+    if (!state.user) return;
     try {
       const data = await api('/api/uniforme/pending');
       data.pending.forEach((c) => {

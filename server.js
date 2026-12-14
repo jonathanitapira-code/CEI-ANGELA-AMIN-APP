@@ -1331,11 +1331,16 @@ app.post('/api/turmas/join', requireAuth, (req, res) => {
   if (req.user.role === 'pai' && (!childName || !childName.trim())) {
     return res.status(400).json({ error: 'Informe o nome da crianca' });
   }
+  const cn = childName && childName.trim() ? childName.trim() : null;
   const already = isTurmaMember(turma.id, req.user.id);
-  if (already) return res.json({ turma });
+  if (already) {
+    // equipe que tambem e mae/pai de aluno desta turma: guarda o nome da crianca
+    if (cn) db.prepare('UPDATE turma_members SET child_name = ? WHERE turma_id = ? AND user_id = ? AND child_name IS NULL').run(cn, turma.id, req.user.id);
+    return res.json({ turma });
+  }
   db.prepare(
     'INSERT INTO turma_members (turma_id, user_id, child_name) VALUES (?, ?, ?)'
-  ).run(turma.id, req.user.id, req.user.role === 'pai' ? childName.trim() : null);
+  ).run(turma.id, req.user.id, cn);
   res.json({ turma });
 });
 
@@ -1351,7 +1356,7 @@ app.get('/api/turmas/:id/members', requireAuth, requireTurmaMember, (req, res) =
     canManage: canManageTurmaMembers(req.turmaId, req.user),
     members: members.map(m => ({
       id: m.id, name: m.name, role: m.role, child_name: m.child_name,
-      roleLabel: ROLE_LABELS[m.role],
+      roleLabel: ROLE_LABELS[m.role], staff: m.role !== 'pai',
       avatarUrl: m.avatar_filename ? `/api/avatar/${m.id}` : null
     }))
   });
@@ -1383,7 +1388,20 @@ app.post('/api/turmas/:id/members', requireAuth, requireTurmaMember, (req, res) 
     return res.status(409).json({ error: 'Essa pessoa ja esta na turma' });
   }
   db.prepare('INSERT INTO turma_members (turma_id, user_id, child_name) VALUES (?, ?, ?)')
-    .run(req.turmaId, targetUser.id, targetUser.role === 'pai' ? req.body.childName.trim() : null);
+    .run(req.turmaId, targetUser.id, req.body.childName && req.body.childName.trim() ? req.body.childName.trim() : null);
+  res.json({ ok: true });
+});
+
+// Define (ou limpa) o aluno de quem ja esta na turma - ex: auxiliar que tambem e mae de aluno desta turma.
+app.put('/api/turmas/:id/members/:userId/child', requireAuth, requireTurmaMember, (req, res) => {
+  if (!canManageTurmaMembers(req.turmaId, req.user)) {
+    return res.status(403).json({ error: 'Sem permissao para gerenciar membros desta turma' });
+  }
+  const target = db.prepare('SELECT u.role FROM turma_members m JOIN users u ON u.id = m.user_id WHERE m.turma_id = ? AND m.user_id = ?').get(req.turmaId, req.params.userId);
+  if (!target) return res.status(404).json({ error: 'Pessoa nao esta na turma' });
+  const cn = req.body.childName && req.body.childName.trim() ? req.body.childName.trim() : null;
+  if (!cn && target.role === 'pai') return res.status(400).json({ error: 'Informe o nome da crianca' });
+  db.prepare('UPDATE turma_members SET child_name = ? WHERE turma_id = ? AND user_id = ?').run(cn, req.turmaId, req.params.userId);
   res.json({ ok: true });
 });
 
@@ -1522,13 +1540,14 @@ app.get('/api/turmas/:id/messages', requireAuth, requireTurmaMember, (req, res) 
     WHERE tm.turma_id = ?
   `).all(req.turmaId);
 
+  const respSet = new Set(db.prepare('SELECT user_id FROM turma_members WHERE turma_id = ? AND child_name IS NOT NULL').all(req.turmaId).map(x => x.user_id));
   res.json({
     messages: rows.map(r => ({
       id: r.id,
       content: r.deleted_at ? null : r.content,
       createdAt: r.created_at,
       user: {
-        id: r.user_id, name: r.user_name, role: r.user_role, roleLabel: ROLE_LABELS[r.user_role],
+        id: r.user_id, name: r.user_name, ...turmaRoleView(respSet.has(r.user_id), r.user_role),
         avatarUrl: r.user_avatar ? `/api/avatar/${r.user_id}` : null
       },
       attachment: (!r.deleted_at && r.att_id) ? { id: r.att_id, kind: r.att_kind, name: r.att_name } : null,
@@ -1575,7 +1594,7 @@ function createTurmaMessage(turmaId, userId, content, attachmentId, replyToId) {
     content: row.content,
     createdAt: row.created_at,
     user: {
-      id: row.user_id, name: row.user_name, role: row.user_role, roleLabel: ROLE_LABELS[row.user_role],
+      id: row.user_id, name: row.user_name, ...turmaRoleView(responsavelNaTurma(turmaId, row.user_id), row.user_role),
       avatarUrl: row.user_avatar ? `/api/avatar/${row.user_id}` : null
     },
     attachment: row.att_id ? { id: row.att_id, kind: row.att_kind, name: row.att_name } : null,
@@ -1758,7 +1777,7 @@ app.post('/api/turmas/:id/polls', requireAuth, requireTurmaMember, requireRole(.
     content: null,
     createdAt: msgRow.created_at,
     user: {
-      id: msgRow.user_id, name: msgRow.user_name, role: msgRow.user_role, roleLabel: ROLE_LABELS[msgRow.user_role],
+      id: msgRow.user_id, name: msgRow.user_name, ...turmaRoleView(responsavelNaTurma(req.turmaId, msgRow.user_id), msgRow.user_role),
       avatarUrl: msgRow.user_avatar ? `/api/avatar/${msgRow.user_id}` : null
     },
     attachment: null,
@@ -2988,6 +3007,15 @@ app.put('/api/calendario/:id', requireAuth, requireRole(...CALENDARIO_EDIT_ROLES
 });
 
 
+// Funcao por turma: quem tem um aluno cadastrado nesta turma (child_name) aparece
+// como "Responsavel" nela - mesmo sendo professora/auxiliar em outras turmas.
+function responsavelNaTurma(turmaId, userId) {
+  return !!db.prepare('SELECT 1 FROM turma_members WHERE turma_id = ? AND user_id = ? AND child_name IS NOT NULL').get(turmaId, userId);
+}
+function turmaRoleView(isResp, role) {
+  return isResp ? { role: 'pai', roleLabel: ROLE_LABELS.pai } : { role, roleLabel: ROLE_LABELS[role] };
+}
+
 // ---------------------------------------------------------------------------
 // Levantamento de uniforme, tenis e mochila
 // ---------------------------------------------------------------------------
@@ -3018,10 +3046,10 @@ const UNIFORME_SELECT = `
   JOIN turmas t ON t.id = m.turma_id
   JOIN users u ON u.id = m.user_id
   LEFT JOIN uniforme_respostas r ON r.member_id = m.id
-  WHERE u.role = 'pai' AND m.child_name IS NOT NULL`;
+  WHERE m.child_name IS NOT NULL`;
 
 app.get('/api/uniforme/pending', requireAuth, (req, res) => {
-  if (req.user.role !== 'pai' || !uniformeAtivo()) return res.json({ pending: [] });
+  if (!uniformeAtivo()) return res.json({ pending: [] });
   const rows = db.prepare(UNIFORME_SELECT + ' AND m.user_id = ? ORDER BY m.id').all(req.user.id)
     .filter(r => turmaFazUniforme(r.turma_name)).map(uniformeLinha).filter(x => !x.completo);
   res.json({ pending: rows });
@@ -3029,7 +3057,7 @@ app.get('/api/uniforme/pending', requireAuth, (req, res) => {
 
 function uniformeMembroDoPai(req, res) {
   const m = db.prepare('SELECT m.*, t.name as turma_name FROM turma_members m JOIN turmas t ON t.id = m.turma_id WHERE m.id = ?').get(req.params.memberId);
-  if (!m || m.user_id !== req.user.id || req.user.role !== 'pai' || !turmaFazUniforme(m.turma_name)) {
+  if (!m || m.user_id !== req.user.id || !m.child_name || !turmaFazUniforme(m.turma_name)) {
     res.status(403).json({ error: 'Nao permitido' }); return null;
   }
   db.prepare('INSERT OR IGNORE INTO uniforme_respostas (member_id) VALUES (?)').run(m.id);
