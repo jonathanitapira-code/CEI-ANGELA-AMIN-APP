@@ -177,16 +177,19 @@
   </div>
 
   <div class="nav-tabs">
-    <button data-view="turmas" class="active">Turmas</button>
-    <button data-view="mensagens">Mensagens</button>
-    <button data-view="cardapio">Cardapio</button>
-    <button data-view="financeiro">Financeiro</button>
-    <button data-view="calendario">Calendário</button>
-    <button data-view="usuarios" id="nav-usuarios" class="hidden">Usuarios</button>
-    <button data-view="recados" id="nav-recados" class="hidden">Recados</button>
-    <button data-view="auditoria" id="nav-auditoria" class="hidden">Auditoria</button>
-    <button data-view="sala-reservas" id="nav-sala-reservas" class="hidden">Sala Colônia Z-13</button>
-    <button data-view="uniformes" id="nav-uniformes" class="hidden">Uniformes</button>
+    <button data-view="turmas" class="active"><span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span><span class="nl">Turmas</span></button>
+    <button data-view="mensagens"><span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg></span><span class="nl">Mensagens</span></button>
+    <button data-view="recados" id="nav-recados"><span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></span><span class="nl">Recados</span></button>
+    <button data-view="cardapio"><span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8h1a4 4 0 0 1 0 8h-1"/><path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"/><line x1="6" y1="1" x2="6" y2="4"/><line x1="10" y1="1" x2="10" y2="4"/><line x1="14" y1="1" x2="14" y2="4"/></svg></span><span class="nl">Cardápio</span></button>
+    <button data-view="calendario"><span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></span><span class="nl">Calendário</span></button>
+    <button id="nav-mais" type="button"><span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></span><span class="nl">Mais</span></button>
+    <div id="nav-sheet" class="nav-sheet hidden">
+      <button data-view="financeiro"><span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></span><span class="nl">Financeiro</span></button>
+      <button data-view="uniformes" id="nav-uniformes" class="hidden"><span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg></span><span class="nl">Uniformes</span></button>
+      <button data-view="sala-reservas" id="nav-sala-reservas" class="hidden"><span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg></span><span class="nl">Sala Z-13</span></button>
+      <button data-view="usuarios" id="nav-usuarios" class="hidden"><span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span><span class="nl">Usuários</span></button>
+      <button data-view="auditoria" id="nav-auditoria" class="hidden"><span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span><span class="nl">Auditoria</span></button>
+    </div>
   </div>
 
   <!-- ---------- TURMAS ---------- -->
@@ -291,6 +294,10 @@
 
   <!-- ---------- RECADOS (Direcao) ---------- -->
   <div class="view hidden" id="view-recados">
+    <div class="view-header"><h2>Recados</h2></div>
+    <p style="font-size:13px;color:#666;margin:-6px 0 12px">Avisos, enquetes e pedidos que ainda esperam a sua resposta aparecem aqui.</p>
+    <div id="recados-pendencias"></div>
+    <div id="recados-admin" class="hidden" style="margin-top:22px">
     <div class="view-header">
       <h2>Recados e enquetes</h2>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -305,6 +312,7 @@
     <div id="recados-list"></div>
     <h3 style="margin:18px 0 8px">📊 Enquetes</h3>
     <div id="enquetes-list"></div>
+    </div>
   </div>
 
   <!-- ---------- AUDITORIA (Direcao - conversas privadas) ---------- -->
@@ -391,6 +399,7 @@
     <p class="recado-author" id="recado-author"></p>
     <div class="recado-message" id="recado-message"></div>
     <button class="btn" id="btn-recado-ack" style="width:100%">Dar ciência</button>
+    <button type="button" class="btn-later" data-later>Responder depois</button>
   </div>
 </div>
 
@@ -403,6 +412,7 @@
     <div class="recado-message" id="enquete-question"></div>
     <div id="enquete-options-wrap" style="display:flex;flex-direction:column;gap:8px;margin:10px 0"></div>
     <button class="btn" id="btn-enquete-vote" style="width:100%" disabled>Confirmar voto</button>
+    <button type="button" class="btn-later" data-later>Responder depois</button>
   </div>
 </div>
 

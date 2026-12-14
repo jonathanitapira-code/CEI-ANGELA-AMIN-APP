@@ -320,3 +320,8 @@ Responsáveis veem uma tela cheia por criança (depois de recados/enquetes): tam
 - Limite de tentativas de login e do código da equipe (8 erros em 15 min bloqueiam por 15 min); senha mínima de 6 caracteres no cadastro.
 - Cookie com `sameSite: lax`/`httpOnly`; cabeçalhos de segurança; compressão gzip (`compression`) e índices no banco para deixar o app mais rápido.
 - Confirme no Render que `SESSION_SECRET` e `STAFF_CODE` estão definidos (senão valem os padrões públicos do código).
+
+## Visual moderno e aba Recados para todos
+- Navegação por barra de ícones embaixo (Turmas, Mensagens, Recados, Cardápio, Calendário e "Mais": Financeiro, Uniformes, Sala, Usuários, Auditoria).
+- Cartões arredondados com sombra suave, turmas com ícone colorido, botões e campos mais modernos.
+- Aba **Recados** agora aparece para todos: lista recados/enquetes/uniforme ainda não respondidos. As telas obrigatórias ganharam "Responder depois" e o que ficou pendente aparece nessa aba (com número no ícone).

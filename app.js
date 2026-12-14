@@ -45,6 +45,7 @@
     replyingTo: null, // { id, authorName, snippet } - mensagem da turma que estou respondendo
     myPollVotes: {}, // pollId -> optionId que eu escolhi (cache local pra nao perder o "selecionado" em updates ao vivo)
     recadoQueue: [], // recados pendentes de ciencia, mostrados um de cada vez
+    deferOverlays: false, forceOverlay: false, // 'Responder depois' / abrir um item pela aba Recados
     uniformeQueue: [], // criancas com levantamento de uniforme pendente
     enqueteQueue: [], // enquetes pendentes de voto, mostradas um de cada vez (depois dos recados)
     auditoriaConversations: []
@@ -641,7 +642,7 @@
     document.getElementById('btn-new-evento').classList.toggle('hidden', !CALENDARIO_EDIT_ROLES.includes(state.user.role));
     document.getElementById('nav-usuarios').classList.toggle('hidden', !DIRECAO_ROLES.includes(state.user.role));
     document.getElementById('nav-auditoria').classList.toggle('hidden', !AUDIT_DM_ROLES.includes(state.user.role));
-    document.getElementById('nav-recados').classList.toggle('hidden', !RECADO_CREATE_ROLES.includes(state.user.role));
+    document.getElementById('recados-admin').classList.toggle('hidden', !RECADO_CREATE_ROLES.includes(state.user.role));
     document.getElementById('nav-sala-reservas').classList.toggle('hidden', !SALA_RESERVA_ROLES.includes(state.user.role));
     document.getElementById('nav-uniformes').classList.toggle('hidden', !DIRECAO_ROLES.includes(state.user.role));
 
@@ -909,10 +910,19 @@
   }
 
   function setupNav() {
-    document.querySelectorAll('.nav-tabs button').forEach(btn => {
-      btn.addEventListener('click', () => showView(btn.dataset.view));
+    document.querySelectorAll('.nav-tabs button[data-view]').forEach(btn => {
+      btn.addEventListener('click', () => { closeNavSheet(); showView(btn.dataset.view); });
     });
+    const mais = document.getElementById('nav-mais');
+    if (mais && !mais.dataset.bound) {
+      mais.dataset.bound = '1';
+      mais.addEventListener('click', (e) => { e.stopPropagation(); document.getElementById('nav-sheet').classList.toggle('hidden'); });
+      document.addEventListener('click', (e) => { if (!e.target.closest('#nav-sheet')) closeNavSheet(); });
+    }
   }
+
+  const TURMA_CORES = ['#d13b2e', '#3fa845', '#2f6fed', '#e08a1e', '#7b4fd1', '#2fb8a6', '#c2469a'];
+  function closeNavSheet() { const s = document.getElementById('nav-sheet'); if (s) s.classList.add('hidden'); }
 
   function showView(name) {
     leaveChatSocketIfNeeded();
@@ -922,6 +932,8 @@
     });
     document.getElementById('view-chat').classList.add('hidden');
     document.querySelector('.nav-tabs').classList.remove('hidden');
+    const maisBtn = document.getElementById('nav-mais');
+    if (maisBtn) maisBtn.classList.toggle('active', !!document.querySelector('#nav-sheet button.active'));
     if (name === 'turmas') loadTurmas();
     if (name === 'mensagens') loadConversations();
     if (name === 'cardapio') loadCardapio();
@@ -929,7 +941,7 @@
     if (name === 'calendario') loadCalendario();
     if (name === 'usuarios') loadUsuarios();
     if (name === 'auditoria') loadAuditoria();
-    if (name === 'recados') loadRecadosScreen();
+    if (name === 'recados') { renderPendenciasRecados(); checkPendingRecados(); if (RECADO_CREATE_ROLES.includes(state.user.role)) loadRecadosScreen(); }
     if (name === 'sala-reservas') loadSalaReservasAdmin();
     if (name === 'uniformes') loadUniformesAdmin();
     // abriu a aba = viu as novidades dela
@@ -966,8 +978,9 @@
             <button class="icon-btn-sm btn-edit-turma" title="Renomear turma">✏️</button>
             <button class="icon-btn-sm btn-delete-turma" title="Excluir turma">🗑</button>
           </div>` : ''}
-        <h3>${escapeHtml(t.name)} ${t.unread_count > 0 ? `<span class="unread-badge">${t.unread_count}</span>` : ''}</h3>
-        <p>${t.member_count} participante(s)</p>
+        <div class="tc-row"><div class="tc-icon" style="background:${TURMA_CORES[t.id % TURMA_CORES.length]}"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></div>
+        <div class="tc-body"><h3>${escapeHtml(t.name)} ${t.unread_count > 0 ? `<span class="unread-badge">${t.unread_count}</span>` : ''}</h3>
+        <p>${t.member_count} participante(s)</p></div></div>
       </div>`);
       card.addEventListener('click', () => openChat(t));
       const editBtn = card.querySelector('.btn-edit-turma');
@@ -2164,6 +2177,8 @@
   function showNextRecado() {
     const overlay = document.getElementById('recado-overlay');
     updateUnreadNavBadges();
+    const forced = state.forceOverlay; state.forceOverlay = false;
+    if (state.deferOverlays && !forced) { overlay.classList.add('hidden'); return; }
     if (!state.recadoQueue.length) {
       overlay.classList.add('hidden');
       showNextEnquete();
@@ -2259,7 +2274,65 @@
     }
   });
 
+  // "Responder depois": fecha as telas obrigatorias; o que falta responder
+  // fica na aba Recados ate a pessoa responder.
+  function adiarOverlays() {
+    state.deferOverlays = true;
+    ['recado-overlay', 'enquete-overlay', 'uniforme-overlay'].forEach(id => document.getElementById(id).classList.add('hidden'));
+    updateUnreadNavBadges();
+    showView('recados');
+  }
+  document.querySelectorAll('#recado-overlay [data-later], #enquete-overlay [data-later]').forEach(b => b.addEventListener('click', adiarOverlays));
+
+  // Lista, na aba Recados, tudo que ainda espera resposta (recados, enquetes, uniforme).
+  function renderPendenciasRecados() {
+    const box = document.getElementById('recados-pendencias');
+    if (!box || !state.user) return;
+    const itens = [];
+    state.recadoQueue.forEach((r) => itens.push({
+      tipo: 'recado', id: r.id, icone: '📢', titulo: 'Recado' + (r.createdByName ? ' de ' + r.createdByName : ''),
+      texto: r.message ? (r.message.length > 160 ? r.message.slice(0, 160) + '…' : r.message) : (r.attachment ? 'Anexo (foto ou PDF)' : ''),
+      botao: 'Ler e dar ciência'
+    }));
+    state.enqueteQueue.forEach((e) => itens.push({ tipo: 'enquete', id: e.id, icone: '📊', titulo: 'Enquete', texto: e.question, botao: 'Responder' }));
+    state.uniformeQueue.forEach((c) => itens.push({
+      tipo: 'uniforme', id: c.memberId, icone: '👕', titulo: 'Uniforme escolar - ' + c.childName,
+      texto: 'Informe o tamanho e se tem interesse em tênis e mochila.', botao: 'Responder'
+    }));
+    if (!itens.length) {
+      box.innerHTML = '<div class="pend-vazio"><div class="pend-vazio-icone">✔</div>Tudo em dia! Nenhum recado esperando resposta.</div>';
+      return;
+    }
+    box.innerHTML = '';
+    itens.forEach((it) => {
+      const card = el(`<div class="pend-card">
+        <div class="pend-icone">${it.icone}</div>
+        <div class="pend-corpo"><b>${escapeHtml(it.titulo)}</b><p>${escapeHtml(it.texto)}</p></div>
+        <button class="btn">${it.botao}</button>
+      </div>`);
+      card.querySelector('button').addEventListener('click', () => {
+        state.forceOverlay = true;
+        if (it.tipo === 'recado') {
+          const i = state.recadoQueue.findIndex(q => q.id === it.id);
+          if (i > 0) state.recadoQueue.unshift(state.recadoQueue.splice(i, 1)[0]);
+          showNextRecado();
+        } else if (it.tipo === 'enquete') {
+          const i = state.enqueteQueue.findIndex(q => q.id === it.id);
+          if (i > 0) state.enqueteQueue.unshift(state.enqueteQueue.splice(i, 1)[0]);
+          document.getElementById('recado-overlay').classList.add('hidden');
+          showNextEnquete();
+        } else {
+          const i = state.uniformeQueue.findIndex(q => q.memberId === it.id);
+          if (i > 0) state.uniformeQueue.unshift(state.uniformeQueue.splice(i, 1)[0]);
+          showNextUniforme();
+        }
+      });
+      box.appendChild(card);
+    });
+  }
+
   async function loadRecadosScreen() {
+    if (!RECADO_CREATE_ROLES.includes(state.user.role)) return;
     loadEnquetesScreen(); // a tela "Recados" mostra tambem as enquetes
     let announcements = [];
     try {
@@ -2449,6 +2522,8 @@
   function showNextEnquete() {
     const overlay = document.getElementById('enquete-overlay');
     updateUnreadNavBadges();
+    const forced = state.forceOverlay; state.forceOverlay = false;
+    if (state.deferOverlays && !forced) { overlay.classList.add('hidden'); return; }
     if (!state.enqueteQueue.length) {
       overlay.classList.add('hidden');
       showNextUniforme();
@@ -2508,6 +2583,8 @@
     const bloqueado = !document.getElementById('recado-overlay').classList.contains('hidden') ||
       !document.getElementById('enquete-overlay').classList.contains('hidden');
     if (bloqueado) return;
+    const forced = state.forceOverlay; state.forceOverlay = false;
+    if (state.deferOverlays && !forced) { overlay.classList.add('hidden'); return; }
     if (!state.uniformeQueue.length) { overlay.classList.add('hidden'); return; }
     const c = state.uniformeQueue[0];
     const step = c.tamanho == null ? 'tamanho' : c.tenisQuer == null || (c.tenisQuer && !c.tenisNumero) ? 'tenis' : 'mochila';
@@ -2526,6 +2603,12 @@
       catch (e) { card.querySelector('.uniforme-erro').textContent = e.message; return false; }
     };
     const next = () => { state.uniformeQueue.shift(); showNextUniforme(); };
+    const later = () => {
+      const b = el('<button type="button" class="btn-later">Responder depois</button>');
+      b.addEventListener('click', adiarOverlays);
+      card.appendChild(b);
+    };
+    setTimeout(later, 0);
 
     if (step === 'tamanho') {
       card.innerHTML = head + msg('A prefeitura vai entregar o <b>uniforme para todas as crianças</b>. Para encomendar, precisamos saber o <b>número do tamanho</b> da criança.<br><br>Informe o número (somente o número, ex.: 6).') +
@@ -2595,6 +2678,7 @@
   }
 
   async function loadEnquetesScreen() {
+    if (!RECADO_CREATE_ROLES.includes(state.user.role)) return;
     let enquetes = [];
     try {
       const data = await api('/api/enquetes');
@@ -3367,13 +3451,24 @@
     const btn = document.querySelector(`.nav-tabs button[data-view="${view}"]`);
     if (!btn) return;
     let badge = btn.querySelector('.nav-badge');
-    if (!count || count <= 0) { if (badge) badge.remove(); return; }
+    if (!count || count <= 0) { if (badge) badge.remove(); updateMaisBadge(); return; }
     if (!badge) {
       badge = document.createElement('span');
       badge.className = 'nav-badge';
       btn.appendChild(badge);
     }
     badge.textContent = count > 99 ? '99+' : String(count);
+    updateMaisBadge();
+  }
+  function updateMaisBadge() {
+    const mais = document.getElementById('nav-mais');
+    if (!mais) return;
+    let total = 0;
+    document.querySelectorAll('#nav-sheet .nav-badge').forEach(b => { total += parseInt(b.textContent, 10) || 0; });
+    let badge = mais.querySelector('.nav-badge');
+    if (!total) { if (badge) badge.remove(); return; }
+    if (!badge) { badge = document.createElement('span'); badge.className = 'nav-badge'; mais.appendChild(badge); }
+    badge.textContent = String(total);
   }
 
   function updateUnreadNavBadges() {
@@ -3381,8 +3476,10 @@
     const nMsgs = (state.conversations || []).reduce((s, c) => s + (c.unread_count || 0), 0);
     setNavBadge('turmas', nTurmas);
     setNavBadge('mensagens', nMsgs);
-    setNavBadge('recados', state.recadoQueue.length + state.enqueteQueue.length);
-    setAppIconBadge(nTurmas + nMsgs + state.recadoQueue.length + state.enqueteQueue.length);
+    const nPend = state.recadoQueue.length + state.enqueteQueue.length + state.uniformeQueue.length;
+    setNavBadge('recados', nPend);
+    setAppIconBadge(nTurmas + nMsgs + nPend);
+    renderPendenciasRecados();
   }
 
   // Numerinho vermelho no icone do app na tela inicial (Badging API).
